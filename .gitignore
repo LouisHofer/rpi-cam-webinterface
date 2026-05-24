@@ -1,0 +1,41 @@
+# Private secrets
+token.txt
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+APP/venv/
+build/
+dist/
+*.egg-info/
+
+# Node / frontend
+node_modules/
+APP/frontend/node_modules/
+APP/frontend/dist/
+*.tsbuildinfo
+
+# Local generated config / logs
+.env
+.env.local
+.env.*.local
+*.log
+calibration_config.json
+manual_config_entry.json
+
+# Large local assets
+*.mp4
+APP/frontend/src/oracleJdk-26/
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

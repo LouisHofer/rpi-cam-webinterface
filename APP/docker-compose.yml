@@ -1,0 +1,51 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: multimeter-backend
+    environment:
+      FLASK_HOST: 0.0.0.0
+      FLASK_PORT: 5000
+      # Set camera URL for your network
+      CAMERA_STREAM_URL: http://192.168.20.85:8080/stream
+      CAMERA_FPS_URL: http://192.168.20.85:8080/set_fps
+      #CAMERA_STREAM_URL: http://host.docker.internal:8080/stream
+      #CAMERA_FPS_URL: http://host.docker.internal:8080/set_fps
+      CONFIG_FILE: /app/calibration_config.json
+    volumes:
+      # Persist calibration config
+      - ./calibration_config.json:/app/calibration_config.json
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: multimeter-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    name: multimeter-network
