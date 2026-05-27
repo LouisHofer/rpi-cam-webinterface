@@ -70,7 +70,7 @@ Der Client befindet sich in `client/` und ist eine React-JavaScript-App mit Vite
 ### Lokal unter Windows
 
 ```powershell
-cd "C:\Users\louis.hofer\Nextcloud\Python Projekte\Kamera\APP"
+cd "C:\Users\...\...\APP"
 
 py -3.11 -m venv venv
 .\venv\Scripts\Activate.ps1
@@ -87,17 +87,6 @@ cd ..
 ```
 
 Danach ist der Client unter `http://localhost:3000` erreichbar, der lokale Erkennungsserver unter `http://localhost:5000`. Der Raspberry Pi muss separat den Kamerastream unter Port `8080` bereitstellen.
-
-### Lokaler Kamerasimulator
-
-In einem separaten Terminal:
-
-```powershell
-cd "C:\Users\louis.hofer\Nextcloud\Python Projekte\Kamera\APP"
-.\venv\Scripts\Activate.ps1
-cd .\server
-python .\raspberry_simulator.py --video ..\test.mp4
-```
 
 ### Docker auf dem Server-Computer
 
@@ -132,11 +121,7 @@ python backend.py
 
 Aus dem Projektordner `Kamera`:
 
-```powershell
-scp ".\APP\server\CAM_live_raspberry.py" root@dietpi.local:/root/Documents/CAM_readIN/CAM_live_raspberry.py
-```
-
-Aus dem Ordner `Kamera\APP`:
+Aus dem Ordner `...\APP`:
 
 ```powershell
 scp ".\server\CAM_live_raspberry.py" root@dietpi.local:/root/Documents/CAM_readIN/CAM_live_raspberry.py
