@@ -2,7 +2,6 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 const apiTarget = 'http://localhost:5000'
-const streamTarget = 'http://localhost:8080'
 
 export default defineConfig({
   plugins: [react()],
@@ -14,7 +13,7 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/stream': {
-        target: streamTarget,
+        target: apiTarget,
         changeOrigin: true,
       },
     },

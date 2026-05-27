@@ -10,7 +10,7 @@ Run the entire app (backend + frontend) with a single Docker command!
 
 ## Quick Start
 
-### 1. Update Camera URL (if needed)
+### 1. Update Camera URL 
 
 Edit `docker-compose.yml` and set your camera IP:
 
@@ -18,7 +18,7 @@ Edit `docker-compose.yml` and set your camera IP:
 services:
   backend:
     environment:
-      CAMERA_STREAM_URL: http://YOUR_PI_IP:8080/stream  # Update this!
+      CAMERA_STREAM_URL: http://YOUR_PI_IP:8080/stream 
       CAMERA_FPS_URL: http://YOUR_PI_IP:8080/set_fps
 ```
 
@@ -29,12 +29,11 @@ cd Kamera/APP
 
 # Build images
 docker-compose build
-
 # Start services
 docker-compose up
 ```
 
-✓ **Done!** Open `http://localhost:3000`
+Open `http://localhost:3000`
 
 ---
 
@@ -123,13 +122,6 @@ Set these in `docker-compose.yml` under `backend.environment`:
 
 ## Persistent Volumes
 
-The `calibration_config.json` is mounted as a volume, so your calibration survives container restarts:
-
-```yaml
-backend:
-  volumes:
-    - ./calibration_config.json:/app/calibration_config.json
-```
 
 To reset calibration:
 ```bash
@@ -192,7 +184,6 @@ sudo apt-get install -y docker-compose-plugin
 ```
 
 ### Deploy
-
 ```bash
 # Copy files to RPi
 scp -r Kamera/APP pi@192.168.20.85:/home/pi/
@@ -201,14 +192,13 @@ scp -r Kamera/APP pi@192.168.20.85:/home/pi/
 ssh pi@192.168.20.85
 
 # Update compose with local RPi camera URL
-# (no need to change CAMERA_STREAM_URL if running on same Pi)
 
 # Start
 cd ~/APP
 docker-compose up -d
 ```
 
-✓ Access web UI: `http://192.168.20.85:3000`
+Access web UI: `http://192.168.20.85:3000`
 
 ---
 
@@ -251,12 +241,6 @@ services:
           memory: 256M
 ```
 
-### Use .env file for secrets
-```bash
-# .env
-CAMERA_STREAM_URL=http://192.168.20.85:8080/stream
-```
-
 ```yaml
 # docker-compose.yml
 services:
@@ -276,7 +260,6 @@ Kamera/APP/
 ├── requirements.txt            ← Python deps
 ├── backend.py                  ← Flask app
 ├── DOCKER.md                   ← This file
-│
 ├── frontend/
 │   ├── Dockerfile              ← Frontend image
 │   ├── nginx.conf              ← Nginx config
@@ -285,16 +268,7 @@ Kamera/APP/
 │   └── src/
 │       └── ...
 │
-└── calibration_config.json     ← Persisted config (auto-created)
+└── Fluke177.json    
 ```
 
 ---
-
-## Next Steps
-
-- ✅ Docker setup complete!
-- 📋 See [SETUP_GUIDE.md](./SETUP_GUIDE.md) for local (non-Docker) setup
-- 🚀 Deploy on Raspberry Pi using Docker
-- 📊 Build your multimeter readings dashboard
-
-Happy containerizing! 🐳

@@ -6,13 +6,18 @@ CAM_live_raspberry.py
 - Browser accessible via MJPEG (Flask)
 """
 import time
-import queue
 import threading
 import logging
+import os
 from typing import Tuple, Optional, Any
 from flask import Flask, Response, request, jsonify
 import cv2
 import numpy as np
+
+try:
+    from waitress import serve as waitress_serve
+except Exception:
+    waitress_serve = None
 
 # Optional pypylon
 USE_PYPYLON = False
@@ -26,9 +31,11 @@ logging.basicConfig(level=logging.INFO)
 LOG = logging.getLogger("cam")
 
 # ================= CONFIG =================
-FPS = 5
+FPS = int(os.environ.get("FPS", "5"))
+fps_generation = 0
 fps_lock = threading.Lock()
-JPEG_QUALITY = 80
+JPEG_QUALITY = int(os.environ.get("JPEG_QUALITY", "40"))
+WAITRESS_THREADS = int(os.environ.get("WAITRESS_THREADS", "8"))
 CAM_INDEX = 0
 ROI = {
     "start_point": [388, 240],
@@ -38,8 +45,9 @@ ROTATE_180 = True
 
 app = Flask(__name__)
 
-stream_queue = queue.Queue(maxsize=8)
-processing_queue = queue.Queue(maxsize=8)
+latest_frame_lock = threading.Lock()
+latest_frame_bytes = None
+latest_frame_id = 0
 stop_event = threading.Event()
 recapture_reference_event = threading.Event()
 
@@ -71,18 +79,19 @@ def set_roi():
 
     return jsonify({"status":"ok","roi":ROI})
 
-@app.route("/set_fps", methods=["POST"])
+@app.route("/set_fps", methods=["GET", "POST"])
 def set_fps_api():
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
+        fps = request.args.get("fps", data.get("fps"))
 
-        if not data or "fps" not in data:
+        if fps is None:
             return jsonify({
                 "status": "error",
                 "message": "send {'fps':1-5}"
             }), 400
 
-        new_fps = set_fps(data["fps"])
+        new_fps = set_fps(fps)
 
         return jsonify({
             "status": "ok",
@@ -111,14 +120,20 @@ def get_fps():
 
 
 def set_fps(value):
-    global FPS
+    global FPS, fps_generation
     value = max(1, min(5, int(value)))   # clamp 1..5
 
     with fps_lock:
         FPS = value
+        fps_generation += 1
 
     LOG.info(f"FPS updated to {FPS}")
     return FPS
+
+
+def get_fps_state():
+    with fps_lock:
+        return FPS, fps_generation
 # CAMERA
 
 def start_camera():
@@ -167,6 +182,8 @@ def retrieve_frame() -> Tuple[bool, Optional[Any]]:
 
 # STABILIZATION THREAD
 def processing_thread():
+    global latest_frame_bytes, latest_frame_id
+
     LOG.info("Processing thread started")
 
     orb = cv2.ORB_create(400)
@@ -271,6 +288,7 @@ def processing_thread():
 
     # Scheduler
     next_frame_time = time.time()
+    last_fps_generation = -1
 
     while not stop_event.is_set():
 
@@ -279,7 +297,11 @@ def processing_thread():
             recapture_reference_event.clear()
             capture_reference()
 
-        fps = get_fps()
+        fps, current_fps_generation = get_fps_state()
+        if current_fps_generation != last_fps_generation:
+            next_frame_time = time.time()
+            last_fps_generation = current_fps_generation
+
         interval = 1.0 / fps
 
         if time.time() < next_frame_time:
@@ -390,41 +412,70 @@ def processing_thread():
                 cv2.COLOR_GRAY2BGR
             )
 
-        try:
-            stream_queue.put_nowait(
-                stabilized
-            )
-        except queue.Full:
-            pass
+        ok, jpeg = cv2.imencode(
+            '.jpg',
+            stabilized,
+            [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY]
+        )
+
+        if ok:
+            with latest_frame_lock:
+                latest_frame_bytes = jpeg.tobytes()
+                latest_frame_id += 1
 
 
 # MJPEG STREAM
 
 def mjpeg_generator():
+    last_frame_id = 0
+
     while not stop_event.is_set():
-        try:
-            frame = stream_queue.get(timeout=1)
+        with latest_frame_lock:
+            frame_bytes = latest_frame_bytes
+            frame_id = latest_frame_id
 
-            _, jpeg = cv2.imencode(
-                '.jpg',
-                frame,
-                [int(cv2.IMWRITE_JPEG_QUALITY), JPEG_QUALITY]
-            )
-
-            yield (b'--frame\r\n'
-                   b'Content-Type: image/jpeg\r\n\r\n' +
-                   jpeg.tobytes() + b'\r\n')
-
-        except queue.Empty:
+        if frame_bytes is None or frame_id == last_frame_id:
+            time.sleep(0.005)
             continue
+
+        last_frame_id = frame_id
+
+        yield (b'--frame\r\n'
+               b'Content-Type: image/jpeg\r\n'
+               b'Cache-Control: no-store\r\n'
+               b'X-Frame-Id: ' + str(frame_id).encode() + b'\r\n'
+               b'Content-Length: ' + str(len(frame_bytes)).encode() + b'\r\n\r\n' +
+               frame_bytes + b'\r\n')
 
 
 @app.route('/stream')
 def stream():
-    return Response(
+    response = Response(
         mjpeg_generator(),
-        mimetype='multipart/x-mixed-replace; boundary=frame'
+        mimetype='multipart/x-mixed-replace; boundary=frame',
+        direct_passthrough=True,
     )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
+@app.route('/frame.jpg')
+def frame_jpg():
+    with latest_frame_lock:
+        frame_bytes = latest_frame_bytes
+        frame_id = latest_frame_id
+
+    if frame_bytes is None:
+        return jsonify({"error": "No frame available"}), 503
+
+    response = Response(frame_bytes, mimetype='image/jpeg', direct_passthrough=True)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    response.headers["X-Frame-Id"] = str(frame_id)
+    return response
 
 
 # MAIN
@@ -452,13 +503,17 @@ def main():
     LOG.info("Starting web server on :8080")
 
     try:
-        app.run(
-            host='0.0.0.0',
-            port=8080,
-            threaded=True,
-            use_reloader=False,   # avoids duplicate threads
-            debug=False           # also prevents hidden reloader behavior
-        )
+        if waitress_serve is not None:
+            waitress_serve(app, host='0.0.0.0', port=8080, threads=WAITRESS_THREADS)
+        else:
+            LOG.warning("waitress not installed, falling back to Flask built-in server")
+            app.run(
+                host='0.0.0.0',
+                port=8080,
+                threaded=True,
+                use_reloader=False,
+                debug=False
+            )
     finally:
         # 5. Clean shutdown signal
         stop_event.set()

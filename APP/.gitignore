@@ -49,4 +49,5 @@ dist/
 
 # Project specific
 calibration_config.json
+frontend/
 *.log

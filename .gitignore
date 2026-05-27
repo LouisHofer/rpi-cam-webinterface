@@ -1,5 +1,7 @@
 # Private secrets
 token.txt
+push_git.bat
+CAM_setup.py
 
 # Python
 __pycache__/

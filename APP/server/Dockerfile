@@ -1,4 +1,4 @@
-# Multi-stage build for Flask backend
+# Flask backend image
 FROM python:3.11-slim
 
 WORKDIR /app

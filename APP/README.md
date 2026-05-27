@@ -1,349 +1,143 @@
-# Multimeter Web App 
+# Multimeter Web App
 
-A **full-stack web application** for reading digital multimeter LCD displays via computer vision and pixel-based 7-segment LCD recognition.
+## Abstract
 
-```
-Web UI (React)
-    ↓
-REST API (Flask)
-    ↓
-Camera Stream (Raspberry Pi)
-```
+Diese Webapplikation liest die Anzeige eines Fluke-177-Multimeters aus einem Kamerabild aus. Der Raspberry Pi streamt nur das Kamerabild als MJPEG und nimmt einfache Steuerbefehle wie FPS-Aenderungen entgegen. Die rechenintensive 7-Segment-Erkennung laeuft auf einem leistungsfaehigeren Server-Computer lokal oder in Docker; der React-Client laeuft im Webbrowser.
 
----
+## Screenshot Client
 
-## Features
+![Client Screenshot](docs/client-screenshot.svg)
 
-✅ **Live MJPEG Stream** - Real-time video from Raspberry Pi camera  
-✅ **Interactive Calibration** - Click-to-mark segment positions on live stream  
-✅ **7-Segment LCD Recognition** - Pixel-based digit reading (no OCR/Tesseract needed)  
-✅ **Threshold Tuning** - Fine-tune pixel intensity detection  
-✅ **FPS Control** - Adjust camera framerate via API  
-✅ **Persistent Config** - Save/load calibration as JSON  
-✅ **Docker Support** - Run with one command  
-✅ **Dark UI** - Beautiful, responsive design  
+> Fuer die finale Abgabe sollte diese Platzhaltergrafik durch einen echten Screenshot des laufenden Clients ersetzt werden.
 
----
+## Funktionsweise
 
-## Architecture
+Der Raspberry Pi ist nur die Kamera-Station. Auf ihm laeuft `CAM_live_raspberry.py`, ein kleiner Flask-Server, der den stabilisierten Kamerastream unter `/stream` bereitstellt und z.B. ueber `/set_fps` die Bildrate auf 1 bis 5 FPS setzen kann. Die 7-Segment-Erkennung laeuft nicht auf dem Raspberry Pi, weil dieser dafuer zu langsam ist. Stattdessen laeuft `server/backend.py` auf dem Server-Computer, entweder lokal oder als Docker-Container. Dieser Server liest den Stream vom Raspberry Pi, speichert das aktuelle Bild im Speicher und prueft an kalibrierten Pixelpositionen, welche LCD-Segmente dunkel sind. Der Browser-Client zeigt Stream, Messwert und Bedienelemente an.
 
-| Layer | Tech | Port |
-|-------|------|------|
-| **Frontend** | React + TypeScript + Vite | 3000 |
-| **Backend** | Flask + Python | 5000 |
-| **Camera** | Raspberry Pi (CAM_live_raspberry.py) | 8080 |
-| **Database** | JSON config file | - |
-
----
-
-## Quick Start
-
-### Option 1: Docker (Recommended)
-
-```bash
-cd Kamera/APP
-docker-compose up
+```mermaid
+flowchart LR
+    Camera[Kamera] --> Pi[Raspberry Pi: CAM_live_raspberry.py]
+    Pi -->|MJPEG /stream| Server[Server-PC oder Docker: backend.py]
+    Server -->|/stream Proxy| Client[Browser: React Client]
+    Client -->|REST API| Server
+    Server -->|/set_fps| Pi
+    Server -->|liest/schreibt| Config[Fluke177.json]
 ```
 
-Open `http://localhost:3000`
+## Projektstruktur
 
-**See [DOCKER.md](./DOCKER.md) for full Docker guide**
-
----
-
-### Option 2: Local Development
-
-#### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- RPi with CAM_live_raspberry.py running on :8080
-
-#### Backend how to get ready 
-```bash
-cd App 
-python -m venv venv 
-.\venv\Scripts\Activate.ps1 #manchmal: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -r requirements.txt #fals fehler Ctrl + Shift + P Python: Select Interpreter
-#start CAM_live_raspberry.py on raspberry ssh username@ip #enter password 
-#go to location on raspberrry python CAM_live_raspberry.py
-# or start simulator video with: python .\raspberry_simulator.py --video test.mp4 
-#in a new terminal: 
-.\venv\Scripts\Activate.ps1
-python backend.py #or python app.py for simple app version
-
-```
-
-#### Frontend how to get ready 
-```bash
-#install npm from net installer
-cd .\APP\frontend\
-npm install
-npm run dev
-```
-
----
-
-## Workflow how to start app 
-#start CAM_live_raspberry.py on raspberry ssh username@ip #enter password 
-#go to location on raspberrry python CAM_live_raspberry.py
-# or start simulator video with: 
-#.\venv\Scripts\Activate.ps1 
-#python .\raspberry_simulator.py --video test.mp4 #to start endless simulating loop
-#in a new terminal:
-1. **Start App** with cd App 
-.\start.bat  → Open `http://localhost:3000`
-2. **Click "Calibrate Segments"** → Overlay canvas appears
-3. **Click on LCD segments** → Mark positions for a-g (7-segment LCD digits)
-4. **Auto-advances** → After digit 1, moves to digit 2, etc.
-5. **Save** → Config saved to `calibration_config.json`
-6. **Tune Threshold** → Adjust slider until reading is stable
-7. **Done!** → Reading updates in real-time
-
----
-
-## Project Structure
-
-```
-Kamera/APP/
-├── README.md                    ← You are here
-├── SETUP_GUIDE.md              ← Local dev instructions
-├── DOCKER.md                   ← Docker instructions
-├── start.sh / start.bat        ← Quick start scripts
-│
-├── backend.py                  ← Flask REST API
-├── requirements.txt            ← Python dependencies
-├── docker-compose.yml          ← Docker orchestration
-├── Dockerfile.backend          ← Backend image
-├── .dockerignore
-├── .env.example                ← Environment variables template
-│
-├── frontend/                   ← React TypeScript app
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── Dockerfile              ← Frontend image
-│   ├── nginx.conf              ← Nginx reverse proxy config
+```text
+APP/
+├── server/                 # Flask-Server, Bildverarbeitung, API
+│   ├── backend.py
+│   ├── raspberry_simulator.py
+│   ├── Fluke177.json
+│   ├── requirements.txt
+│   └── Dockerfile
+├── client/                 # React-JavaScript-Client mit Vite
 │   ├── src/
-│   │   ├── App.tsx             ← Main component
-│   │   ├── App.css
-│   │   ├── main.tsx
-│   │   ├── components/
-│   │   │   ├── LiveStream.tsx
-│   │   │   ├── ReadingDisplay.tsx
-│   │   │   ├── ThresholdSlider.tsx
-│   │   │   ├── FpsControl.tsx
-│   │   │   └── CalibrationPanel.tsx ← Click to calibrate
-│   │   └── store/
-│   │       └── useStore.ts     ← Zustand state management
-│   └── index.html
-│
-└── fluke177.json     ← Auto-created after calibration
-```
-
----
-
-## API Reference
-
-### Health & State
+│   ├── package.json
+│   └── Dockerfile
+├── docker-compose.yml
+├── start.bat
+└── README.md
 
 ```
-GET /api/health
-GET /api/state
+
+## Serverseitige API
+
+| Endpoint | Methode | Zweck |
+|---|---:|---|
+| `/api/health` | GET | Prueft, ob der Server laeuft und gibt Kalibrierstatus/FPS zurueck. |
+| `/api/state` | GET | Liefert aktuellen Messwert, Threshold, FPS und Kalibrierstatus. |
+| `/stream` | GET | Proxy fuer den Raspberry-Pi-Kamerastream an den Client. |
+| `/api/frame` | GET | Liefert ein einzelnes JPEG-Bild fuer die Kalibrierung. |
+| `/api/config` | GET | Gibt die aktuelle Kalibrierkonfiguration zurueck. |
+| `/api/config` | POST | Speichert neue Segmentpositionen in `Fluke177.json`. |
+| `/api/threshold` | GET | Gibt den aktuellen Schwellwert fuer die Segmenterkennung zurueck. |
+| `/api/threshold` | POST | Setzt den Schwellwert fuer dunkle/helle Segmente. |
+| `/api/recognize` | POST | Fuehrt eine Erkennung auf dem aktuellen Frame aus. |
+| `/api/fps` | POST | Leitet eine FPS-Aenderung an den Raspberry-Pi-Kameraserver weiter. |
+
+## Source Code
+
+Der Raspberry Pi verwendet `CAM_live_raspberry.py` ausserhalb des `APP`-Ordners. Dieses Script greift auf die Kamera zu, stabilisiert das Bild und stellt einen einfachen MJPEG-Stream bereit.
+
+Der Erkennungsserver befindet sich in `server/backend.py`. Er laeuft auf dem Server-Computer, nicht zwingend auf dem Raspberry Pi. Er startet zwei Hintergrund-Threads: Einer liest fortlaufend den MJPEG-Stream vom Raspberry Pi, der andere wandelt das letzte Bild in Graustufen um und erkennt daraus den Messwert. Die Kalibrierung wird in `server/Fluke177.json` gespeichert. Mit `server/raspberry_simulator.py` kann der Raspberry-Pi-Stream lokal aus `test.mp4` simuliert werden.
+
+Der Client befindet sich in `client/` und ist eine React-JavaScript-App mit Vite. Er zeigt den Live-Stream, den aktuellen Messwert, den berechneten Dezimalwert und Bedienelemente fuer Threshold, FPS und Kalibration. Der Kalibrationsmodus fuehrt wie `CAM_setup.py` durch 4 Digits mit je 7 Segmenten, ein Minuszeichen und 3 Dezimalpunkte. Die Punkte werden als `Fluke177.json` lokal ueber die Server-API auf dem Server-Computer gespeichert und koennen wieder geladen werden. Zusaetzlich kann eine JSON-Datei im Browser geladen oder als `Fluke177.json` heruntergeladen werden. Im Entwicklungsmodus leitet Vite API-Anfragen an den lokalen Erkennungsserver weiter; im Docker-Betrieb uebernimmt Nginx das Proxying.
+
+## Inbetriebnahme
+
+### Lokal unter Windows
+
+```powershell
+cd "C:\Users\louis.hofer\Nextcloud\Python Projekte\Kamera\APP"
+
+py -3.11 -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r .\server\requirements.txt
+
+cd .\client
+npm install
+cd ..
+
+.\start.bat
 ```
 
-### Calibration Config
+Danach ist der Client unter `http://localhost:3000` erreichbar, der lokale Erkennungsserver unter `http://localhost:5000`. Der Raspberry Pi muss separat den Kamerastream unter Port `8080` bereitstellen.
 
-```
-GET  /api/config
-POST /api/config
-```
+### Lokaler Kamerasimulator
 
-### Threshold Control
+In einem separaten Terminal:
 
-```
-GET  /api/threshold
-POST /api/threshold        {threshold: 0-255}
-```
-
-### FPS Control
-
-```
-POST /api/fps              {fps: 1-5}
+```powershell
+cd "C:\Users\louis.hofer\Nextcloud\Python Projekte\Kamera\APP"
+.\venv\Scripts\Activate.ps1
+cd .\server
+python .\raspberry_simulator.py --video ..\test.mp4
 ```
 
-### Streams
-
-```
-GET /stream                ← MJPEG proxy from RPi
-GET /api/frame             ← Single JPEG snapshot
-POST /api/recognize        ← Test recognition on current frame
-```
-
----
-
-## Configuration Format
-
-`calibration_config.json` stores segment positions:
-
-```json
-{
-  "num_digits": 4,
-  "num_decimal_points": 3,
-  "digits": [
-    {
-      "a": [[x1, y1]],
-      "b": [[x2, y2]],
-      "c": [[x3, y3]],
-      "d": [[x4, y4]],
-      "e": [[x5, y5]],
-      "f": [[x6, y6]],
-      "g": [[x7, y7]]
-    },
-    { ... },
-    { ... },
-    { ... }
-  ],
-  "minus": {
-    "m": [[x, y]]
-  },
-  "points": {
-    "p": [[x, y]],
-    "q": [[x, y]],
-    "r": [[x, y]]
-  },
-  "roi": {
-    "start_point": [0, 0],
-    "end_point": [800, 600]
-  }
-}
-```
-
----
-
-## 7-Segment LCD Layout
-
-```
- aaa
-f   b
- ggg
-e   c
- ddd
-```
-
-Each digit in the display has 7 segments (a-g) that can be ON or OFF.  
-App recognizes which segments are lit to determine the digit.
-
-**Example: Digit "8"**
-```
- ON
-ON ON  (all segments ON)
- ON
-ON ON
- ON
-```
-
----
-
-## Troubleshooting
-
-### "⚠ Not calibrated" badge
-→ Click "Calibrate Segments" and mark all segment positions
-
-### Reading shows "..." or random characters
-→ Adjust threshold slider to match your LCD brightness
-
-### No video stream
-→ Verify `CAM_live_raspberry.py` is running on RPi  
-→ Check camera URL in backend config
-
-### Docker container won't start
-→ Check logs: `docker-compose logs backend`  
-→ Verify Python dependencies in `requirements.txt`
-
-### Port conflicts
-→ Change ports in `docker-compose.yml` or local dev setup
-
----
-
-## Deployment
-
-### Docker on Raspberry Pi
+### Docker auf dem Server-Computer
 
 ```bash
-# Install Docker
-curl -sSL https://get.docker.com | sh
-
-# Clone/copy app
-git clone ... && cd APP
-
-# Start
-docker-compose up -d
-
-# Access: http://192.168.20.85:3000
+cd APP
+docker compose up --build
 ```
 
-### Systemd Service (auto-start on boot)
+Der Client ist danach unter `http://localhost:3000` verfuegbar. Auch im Docker-Betrieb laeuft die Erkennung auf dem Server-Computer; der Raspberry Pi liefert nur den Kamerastream.
 
-Create `/etc/systemd/system/multimeter.service`:
-```ini
-[Unit]
-Description=Multimeter Web App
-After=docker.service
-Requires=docker.service
+### Raspberry Pi Kamerastream
 
-[Service]
-WorkingDirectory=/opt/multimeter-app
-ExecStart=/usr/bin/docker-compose up
-ExecStop=/usr/bin/docker-compose down
-Restart=always
+Auf dem Raspberry Pi muss nur der Kamerastream auf Port `8080` laufen. Wenn DietPi systemweite `pip`-Installationen blockiert, kann das Script weiterhin ohne Waitress laufen. Fuer Waitress nutze eine venv:
 
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable:
 ```bash
-sudo systemctl enable multimeter.service
-sudo systemctl start multimeter.service
+cd /root/Documents/CAM_readIN
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install waitress opencv-python numpy flask
+python CAM_live_raspberry.py
 ```
 
----
+Auf dem Server-Computer werden die Raspberry-Pi-URLs fuer `backend.py` gesetzt:
 
-## Next Steps
+```bash
+export CAMERA_STREAM_URL=http://dietpi.local:8080/stream
+export CAMERA_FPS_URL=http://dietpi.local:8080/stream
+cd APP/server
+python backend.py
+```
+### Kamerascript auf den Raspberry kopieren
 
-- [ ] **Calibrate** your multimeter display
-- [ ] **Tune threshold** for best recognition
-- [ ] **Record readings** to CSV (future feature)
-- [ ] **Send via serial** to instrument (future feature)
-- [ ] **Add database** for historical tracking (future feature)
-- [ ] **Mobile app** version (future feature)
+Aus dem Projektordner `Kamera`:
 
----
+```powershell
+scp ".\APP\server\CAM_live_raspberry.py" root@dietpi.local:/root/Documents/CAM_readIN/CAM_live_raspberry.py
+```
 
-## Documentation
+Aus dem Ordner `Kamera\APP`:
 
-- [DOCKER.md](./DOCKER.md) - Docker deployment guide
-- `.env.example` - Environment variables reference
-
----
-
-## How It Works
-
-### Pixel Recognition Algorithm
-
-1. **Capture frame** from camera stream
-2. **Convert to grayscale**
-3. For each **segment position** (a-g):
-   - Sample **10×10 pixel region** around marked position
-   - Calculate **mean pixel intensity**
-   - If intensity < threshold → segment is **ON**
-4. **Map active segments** to digit using 7-segment map
-5. **Repeat for all 4 digits** → get full reading
-
-
----
-
-## License
-
-MIT
-
----
+```powershell
+scp ".\server\CAM_live_raspberry.py" root@dietpi.local:/root/Documents/CAM_readIN/CAM_live_raspberry.py
+```
