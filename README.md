@@ -84,6 +84,8 @@ npm install
 cd ..
 
 .\start.bat
+#zum stopen 
+.\stop.bat 
 ```
 
 Danach ist der Client unter `http://localhost:3000` erreichbar, der lokale Erkennungsserver unter `http://localhost:5000`. Der Raspberry Pi muss separat den Kamerastream unter Port `8080` bereitstellen.
