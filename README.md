@@ -6,9 +6,7 @@ Diese Webapplikation liest die Anzeige eines Fluke-177-Multimeters aus einem Kam
 
 ## Screenshot Client
 
-![Client Screenshot](docs/client-screenshot.svg)
-
-> Fuer die finale Abgabe sollte diese Platzhaltergrafik durch einen echten Screenshot des laufenden Clients ersetzt werden.
+![Client Screenshot](APP/docs/client-screenshot.png)
 
 ## Funktionsweise
 
