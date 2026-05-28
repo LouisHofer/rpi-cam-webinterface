@@ -5,6 +5,7 @@ const pointSegments = ['p', 'q', 'r']
 const numDigits = 4
 const workingWidth = 1920
 const workingHeight = 1080
+const maxCalibrationFileSize = 256 * 1024
 
 function createEmptyConfig() {
   return {
@@ -54,6 +55,10 @@ const defaultState = {
   threshold: 100,
   fps: 5,
   calibrated: false,
+  frame_id: 0,
+  frame_timestamp: null,
+  reading_frame_id: 0,
+  reading_timestamp: null,
 }
 
 function App() {
@@ -67,6 +72,7 @@ function App() {
   const [frameRevision, setFrameRevision] = useState(Date.now())
   const streamImageRef = useRef(null)
   const fileInputRef = useRef(null)
+  const lastStateSignatureRef = useRef('')
   const streamUrl = import.meta.env.VITE_STREAM_URL || (import.meta.env.DEV ? 'http://localhost:5000/stream' : '/stream')
   const frameUrl = import.meta.env.VITE_FRAME_URL || streamUrl.replace(/\/stream(?:\?.*)?$/, '/frame.jpg')
   const imageUrl = `${frameUrl}${frameUrl.includes('?') ? '&' : '?'}t=${frameRevision}`
@@ -106,7 +112,20 @@ function App() {
         }
         const nextState = await response.json()
         if (active) {
-          setState(nextState)
+          const signature = [
+            nextState.reading_frame_id,
+            nextState.reading,
+            nextState.decimal_value,
+            nextState.threshold,
+            nextState.fps,
+            nextState.calibrated,
+          ].join('|')
+
+          if (signature !== lastStateSignatureRef.current) {
+            lastStateSignatureRef.current = signature
+            setState(nextState)
+          }
+
           setStatus('Verbunden')
         }
       } catch {
@@ -118,7 +137,7 @@ function App() {
 
     loadServerCalibration()
     loadState()
-    const timer = window.setInterval(loadState, 200)
+    const timer = window.setInterval(loadState, 50)
 
     return () => {
       active = false
@@ -181,16 +200,16 @@ function App() {
         moveCalibration(0, step)
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault()
-        zoomCalibration(event.shiftKey ? 1.05 : 1.01)
+        zoomCalibration(event.shiftKey ? 1.01 : 1.002)
       } else if (event.key === '-' || event.key === '_') {
         event.preventDefault()
-        zoomCalibration(event.shiftKey ? 0.95 : 0.99)
+        zoomCalibration(event.shiftKey ? 0.99 : 0.998)
       } else if (event.key.toLowerCase() === 'q') {
         event.preventDefault()
-        rotateCalibration(event.shiftKey ? -2 : -0.5)
+        rotateCalibration(event.shiftKey ? -0.5 : -0.1)
       } else if (event.key.toLowerCase() === 'e') {
         event.preventDefault()
-        rotateCalibration(event.shiftKey ? 2 : 0.5)
+        rotateCalibration(event.shiftKey ? 0.5 : 0.1)
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         undoCalibrationPoint()
@@ -247,21 +266,52 @@ function App() {
 
   function normalizeConfig(config) {
     const nextConfig = createEmptyConfig()
-    nextConfig.num_digits = config.num_digits || numDigits
-    nextConfig.num_decimal_points = config.num_decimal_points || pointSegments.length
-    nextConfig.roi = config.roi || nextConfig.roi
+    const cleanPoint = (point) => {
+      if (!Array.isArray(point) || point.length < 2) {
+        return []
+      }
+
+      const x = Number(point[0])
+      const y = Number(point[1])
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return []
+      }
+
+      return [
+        Math.max(0, Math.min(workingWidth - 1, Math.round(x))),
+        Math.max(0, Math.min(workingHeight - 1, Math.round(y))),
+      ]
+    }
+    const cleanPointList = (points) => {
+      if (!Array.isArray(points) || points.length === 0) {
+        return []
+      }
+
+      const point = cleanPoint(points[0])
+      return point.length === 2 ? [point] : []
+    }
+
+    nextConfig.num_digits = numDigits
+    nextConfig.num_decimal_points = Math.max(
+      0,
+      Math.min(pointSegments.length, Number(config.num_decimal_points) || pointSegments.length),
+    )
+    nextConfig.roi = {
+      start_point: cleanPoint(config.roi?.start_point),
+      end_point: cleanPoint(config.roi?.end_point),
+    }
 
     for (let digitIndex = 0; digitIndex < numDigits; digitIndex += 1) {
       const sourceDigit = config.digits?.[digitIndex] || {}
       for (const segment of digitSegments) {
-        nextConfig.digits[digitIndex][segment] = sourceDigit[segment] || []
+        nextConfig.digits[digitIndex][segment] = cleanPointList(sourceDigit[segment])
       }
     }
 
-    nextConfig.minus.m = config.minus?.m || []
+    nextConfig.minus.m = cleanPointList(config.minus?.m)
 
     for (const segment of pointSegments) {
-      nextConfig.points[segment] = config.points?.[segment] || []
+      nextConfig.points[segment] = cleanPointList(config.points?.[segment])
     }
 
     return fitConfigToWorkingResolution(nextConfig)
@@ -376,6 +426,11 @@ function App() {
       return
     }
 
+    if (file.size > maxCalibrationFileSize) {
+      setStatus('JSON-Datei ist zu gross')
+      return
+    }
+
     try {
       const text = await file.text()
       const config = JSON.parse(text)
@@ -472,8 +527,8 @@ function App() {
     const centerY = points.reduce((sum, [, y]) => sum + y, 0) / points.length
 
     transformCalibrationPoints(([x, y]) => [
-      Math.round(centerX + (x - centerX) * factor),
-      Math.round(centerY + (y - centerY) * factor),
+      centerX + (x - centerX) * factor,
+      centerY + (y - centerY) * factor,
     ])
   }
 
@@ -495,8 +550,8 @@ function App() {
       const dy = y - centerY
 
       return [
-        Math.round(centerX + dx * cos - dy * sin),
-        Math.round(centerY + dx * sin + dy * cos),
+        centerX + dx * cos - dy * sin,
+        centerY + dx * sin + dy * cos,
       ]
     })
   }
@@ -750,7 +805,7 @@ function App() {
                 Neu
               </button>
               <button type="button" onClick={undoCalibrationPoint} disabled={calibrationIndex === 0}>
-                Zurueck
+                Zurück
               </button>
             </div>
             <div className="buttonRow">
@@ -786,16 +841,16 @@ function App() {
         <button type="button" onClick={() => moveCalibration(0, 1)}>
           Down
         </button>
-        <button type="button" onClick={() => zoomCalibration(1.01)}>
+        <button type="button" onClick={() => zoomCalibration(1.002)}>
           Zoom In
         </button>
-        <button type="button" onClick={() => zoomCalibration(0.99)}>
+        <button type="button" onClick={() => zoomCalibration(0.998)}>
           Zoom Out
         </button>
-        <button type="button" onClick={() => rotateCalibration(-0.5)}>
+        <button type="button" onClick={() => rotateCalibration(-0.1)}>
           Rotate Left
         </button>
-        <button type="button" onClick={() => rotateCalibration(0.5)}>
+        <button type="button" onClick={() => rotateCalibration(0.1)}>
           Rotate Right
         </button>
       </section>

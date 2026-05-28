@@ -30,7 +30,7 @@ except Exception:
 logging.basicConfig(level=logging.INFO)
 LOG = logging.getLogger("cam")
 
-# ================= CONFIG =================
+# config
 FPS = int(os.environ.get("FPS", "5"))
 fps_generation = 0
 fps_lock = threading.Lock()
@@ -38,12 +38,21 @@ JPEG_QUALITY = int(os.environ.get("JPEG_QUALITY", "40"))
 WAITRESS_THREADS = int(os.environ.get("WAITRESS_THREADS", "8"))
 CAM_INDEX = 0
 ROI = {
-    "start_point": [388, 240],
+    "start_point": [388, 240], #predefined ROI for stabilisation Fluke 1777
     "end_point": [2738, 421]
 }
 ROTATE_180 = True
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 latest_frame_lock = threading.Lock()
 latest_frame_bytes = None
@@ -65,19 +74,35 @@ def index():
         </body>
     </html>
     """
-
-@app.route("/set_roi", methods=["POST"])
+#not used yet, can be used to replace a multimeter and recapture stabilisation reference
+'''@app.route("/set_roi", methods=["POST"]) # set ROI for stabilization if another multimeter
 def set_roi():
     global ROI
 
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "JSON object expected"}), 400
 
-    ROI = {
-        "start_point": data["start_point"],
-        "end_point": data["end_point"]
-    }
+    try:
+        start_point = data["start_point"]
+        end_point = data["end_point"]
 
-    return jsonify({"status":"ok","roi":ROI})
+        if not (
+            isinstance(start_point, list)
+            and isinstance(end_point, list)
+            and len(start_point) >= 2
+            and len(end_point) >= 2
+        ):
+            raise ValueError("start_point and end_point must be [x, y]")
+
+        ROI = {
+            "start_point": [max(0, int(start_point[0])), max(0, int(start_point[1]))],
+            "end_point": [max(0, int(end_point[0])), max(0, int(end_point[1]))],
+        }
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+
+    return jsonify({"status":"ok","roi":ROI})'''
 
 @app.route("/set_fps", methods=["GET", "POST"])
 def set_fps_api():
@@ -103,25 +128,24 @@ def set_fps_api():
             "status": "error",
             "message": str(e)
         }), 400
-
-@app.route('/recapture_reference', methods=['POST'])
+#not implemented yet, can be used to replace a multimeter and recapture stabilisation reference 
+'''@app.route('/recapture_reference', methods=['POST'])
 def recapture_reference():
     recapture_reference_event.set()
 
     return jsonify({
         "status": "ok",
         "message": "Reference recapture requested"
-    })
+    })'''
 # FPS helper
 
 def get_fps():
     with fps_lock:
         return FPS
 
-
 def set_fps(value):
     global FPS, fps_generation
-    value = max(1, min(5, int(value)))   # clamp 1..5
+    value = max(1, min(5, int(value)))   # clamp 1..5 for safety
 
     with fps_lock:
         FPS = value
@@ -479,7 +503,6 @@ def frame_jpg():
 
 
 # MAIN
-
 def main():
     LOG.info("Starting camera system...")
 

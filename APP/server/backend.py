@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional, Dict, List, Any
 import logging
 import os
+import socket
 
 logging.basicConfig(level=logging.INFO)
 LOG = logging.getLogger("backend")
@@ -26,10 +27,36 @@ cv2.setNumThreads(max(1, os.cpu_count() or 1))
 
 # CONFIG 
 # Read from environment variables (with defaults for local dev)
-CAMERA_STREAM_URL = os.environ.get("CAMERA_STREAM_URL", "http://169.254.64.242:8080/stream")
-CAMERA_FPS_URL = os.environ.get("CAMERA_FPS_URL", "http://169.254.64.242:8080/set_fps")
-#CAMERA_STREAM_URL = os.environ.get("CAMERA_STREAM_URL", "http://localhost:8080/stream")
-#CAMERA_FPS_URL = os.environ.get("CAMERA_FPS_URL", "http://localhost:8080/set_fps")
+RASPBERRY_HOST = os.environ.get("RASPBERRY_HOST", "dietpi.local")
+
+
+def resolve_raspberry_host(host: str) -> str:
+    resolved_ips = []
+
+    try:
+        resolved_ips.append(socket.gethostbyname(host))
+    except socket.gaierror:
+        pass
+
+    try:
+        addresses = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+        resolved_ips.extend(address[4][0] for address in addresses)
+    except socket.gaierror:
+        pass
+
+    for ip_address in resolved_ips:
+        if ip_address.startswith("169.254."):
+            return ip_address
+
+    if resolved_ips:
+        return resolved_ips[0]
+
+    return host
+
+
+RASPBERRY_ADDRESS = os.environ.get("RASPBERRY_ADDRESS", resolve_raspberry_host(RASPBERRY_HOST))
+CAMERA_STREAM_URL = os.environ.get("CAMERA_STREAM_URL", f"http://{RASPBERRY_ADDRESS}:8080/stream")
+CAMERA_FPS_URL = os.environ.get("CAMERA_FPS_URL", f"http://{RASPBERRY_ADDRESS}:8080/set_fps")
 CONFIG_FILE = os.environ.get("CONFIG_FILE", "Fluke177.json")
 FLASK_HOST = os.environ.get("FLASK_HOST", "0.0.0.0")
 FLASK_PORT = int(os.environ.get("FLASK_PORT", "5000"))
@@ -61,6 +88,15 @@ SEGMENTS_TO_DIGIT_MAP = {
 }
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
 
 # STATE 
 state = {
@@ -69,6 +105,9 @@ state = {
     "last_frame": None,
     "last_jpeg": None,
     "frame_id": 0,
+    "frame_timestamp": None,
+    "reading_frame_id": 0,
+    "reading_timestamp": None,
     "last_reading": "...",
     "decimal_value": None,
     "segment_states": {},
@@ -86,6 +125,115 @@ config = {
 }
 config_mtime = None
 
+
+def empty_config() -> Dict[str, Any]:
+    return {
+        "num_digits": 4,
+        "num_decimal_points": 3,
+        "digits": [],
+        "minus": {},
+        "points": {},
+        "roi": {"start_point": [0, 0], "end_point": [0, 0]},
+    }
+
+
+def clamp_int(value: Any, minimum: int, maximum: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = minimum
+    return max(minimum, min(maximum, number))
+
+
+def clean_point(value: Any) -> List[int]:
+    if (
+        not isinstance(value, list)
+        or len(value) < 2
+        or not isinstance(value[0], (int, float))
+        or not isinstance(value[1], (int, float))
+    ):
+        return []
+
+    return [
+        clamp_int(round(value[0]), 0, FRAME_WIDTH - 1),
+        clamp_int(round(value[1]), 0, FRAME_HEIGHT - 1),
+    ]
+
+
+def clean_point_list(value: Any) -> List[List[int]]:
+    if not isinstance(value, list) or not value:
+        return []
+
+    point = clean_point(value[0])
+    return [point] if point else []
+
+
+def require_json_object() -> Dict[str, Any]:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ValueError("JSON object expected")
+    return data
+
+
+def validate_config(raw_config: Any) -> Dict[str, Any]:
+    if not isinstance(raw_config, dict):
+        raise ValueError("Calibration config must be a JSON object")
+
+    next_config = empty_config()
+    next_config["num_digits"] = 4
+    next_config["num_decimal_points"] = clamp_int(
+        raw_config.get("num_decimal_points", 3),
+        0,
+        len(POINT_SEGMENTS),
+    )
+
+    raw_digits = raw_config.get("digits", [])
+    if not isinstance(raw_digits, list):
+        raw_digits = []
+
+    next_config["digits"] = []
+    for digit_index in range(4):
+        source_digit = raw_digits[digit_index] if digit_index < len(raw_digits) and isinstance(raw_digits[digit_index], dict) else {}
+        next_config["digits"].append({
+            segment: clean_point_list(source_digit.get(segment))
+            for segment in DIGIT_SEGMENTS
+        })
+
+    raw_minus = raw_config.get("minus", {})
+    if not isinstance(raw_minus, dict):
+        raw_minus = {}
+    next_config["minus"] = {"m": clean_point_list(raw_minus.get("m"))}
+
+    raw_points = raw_config.get("points", {})
+    if not isinstance(raw_points, dict):
+        raw_points = {}
+    next_config["points"] = {
+        segment: clean_point_list(raw_points.get(segment))
+        for segment in POINT_SEGMENTS
+    }
+
+    raw_roi = raw_config.get("roi", {})
+    if not isinstance(raw_roi, dict):
+        raw_roi = {}
+    next_config["roi"] = {
+        "start_point": clean_point(raw_roi.get("start_point")) or [0, 0],
+        "end_point": clean_point(raw_roi.get("end_point")) or [0, 0],
+    }
+
+    return next_config
+
+
+def has_calibration_points(clean_config: Dict[str, Any]) -> bool:
+    for digit in clean_config.get("digits", []):
+        for segment in DIGIT_SEGMENTS:
+            if digit.get(segment):
+                return True
+
+    if clean_config.get("minus", {}).get("m"):
+        return True
+
+    return any(clean_config.get("points", {}).get(segment) for segment in POINT_SEGMENTS)
+
 # CONFIG I/O 
 def save_config():
     """Save calibration config to JSON."""
@@ -101,10 +249,10 @@ def load_config_from_file():
     config_path = Path(CONFIG_FILE)
     if config_path.exists():
         with open(config_path, 'r') as f:
-            config = json.load(f)
+            config = validate_config(json.load(f))
         config_mtime = config_path.stat().st_mtime
         LOG.info(f"Config loaded from {CONFIG_FILE}")
-        state["calibrated"] = len(config.get("digits", [])) > 0
+        state["calibrated"] = has_calibration_points(config)
         return True
     return False
 
@@ -204,12 +352,16 @@ def camera_stream_reader():
 
                 if frame is not None:
                     frame = resize_to_working_resolution(frame)
-                    frame_bytes = encode_stream_frame(frame)
+                    frame_timestamp = time.time()
                     with state_lock:
                         state["last_frame"] = frame
+                        state["frame_id"] += 1
+                        state["frame_timestamp"] = frame_timestamp
+
+                    frame_bytes = encode_stream_frame(frame)
+                    with state_lock:
                         if frame_bytes is not None:
                             state["last_jpeg"] = frame_bytes
-                        state["frame_id"] += 1
 
         except Exception as e:
             LOG.error(f"Stream error: {e}")
@@ -412,11 +564,11 @@ def reading_thread():
         with state_lock:
             frame = state["last_frame"]
             frame_id = state["frame_id"]
+            threshold = state["threshold"]
         
         if frame is not None and frame_id != last_processed_frame_id:
             reload_config_if_changed()
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            threshold = state["threshold"]
             result = build_decimal_reading(gray, threshold)
             segment_states = build_segment_states(gray, threshold)
             
@@ -424,9 +576,12 @@ def reading_thread():
                 state["last_reading"] = result["reading"]
                 state["decimal_value"] = result["decimal_value"]
                 state["segment_states"] = segment_states
+                state["reading_frame_id"] = frame_id
+                state["reading_timestamp"] = time.time()
             last_processed_frame_id = frame_id
+            continue
         
-        time.sleep(0.01)
+        time.sleep(0.002)
 
 
 # Start reading thread
@@ -435,7 +590,7 @@ reading_t.start()
 
 threading.Thread(target=camera_stream_reader, daemon=True).start()
 
-# ============= ROUTES =============
+# ROUTES 
 
 @app.route('/')
 def index():
@@ -486,11 +641,10 @@ def set_config():
     """Update calibration config."""
     global config
     try:
-        new_config = request.json
-        config = new_config
+        config = validate_config(require_json_object())
         save_config()
         with state_lock:
-            state["calibrated"] = len(config.get("digits", [])) > 0
+            state["calibrated"] = has_calibration_points(config)
         LOG.info("Config updated")
         return jsonify({"status": "ok"})
     except Exception as e:
@@ -508,9 +662,9 @@ def get_threshold():
 def set_threshold():
     """Set pixel intensity threshold."""
     try:
-        threshold = request.json.get("threshold")
+        threshold = clamp_int(require_json_object().get("threshold"), 0, 255)
         with state_lock:
-            state["threshold"] = int(threshold)
+            state["threshold"] = threshold
         return jsonify({"threshold": threshold})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
@@ -527,6 +681,10 @@ def get_state():
             "threshold": state["threshold"],
             "fps": state["fps"],
             "calibrated": state["calibrated"],
+            "frame_id": state["frame_id"],
+            "frame_timestamp": state["frame_timestamp"],
+            "reading_frame_id": state["reading_frame_id"],
+            "reading_timestamp": state["reading_timestamp"],
         })
 
 
@@ -556,8 +714,7 @@ def recognize_api():
 def set_fps_api():
     """Set camera FPS on CAM_live_raspberry."""
     try:
-        fps = request.json.get("fps")
-        fps = int(max(1, min(5, fps)))  # Clamp to 1-5
+        fps = clamp_int(require_json_object().get("fps"), 1, 5)
 
         last_error = None
         camera_response = None
@@ -610,6 +767,8 @@ def health():
 
 if __name__ == '__main__':
     LOG.info(f"Starting backend (config file: {CONFIG_FILE})")
+    LOG.info(f"Raspberry host: {RASPBERRY_HOST}")
+    LOG.info(f"Raspberry address: {RASPBERRY_ADDRESS}")
     LOG.info(f"Camera stream: {CAMERA_STREAM_URL}")
     LOG.info(f"Listening on {FLASK_HOST}:{FLASK_PORT}")
     serve(app, host=FLASK_HOST, port=FLASK_PORT, threads=WAITRESS_THREADS)

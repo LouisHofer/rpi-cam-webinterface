@@ -10,10 +10,10 @@ services:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: 5000
       # Raspberry Pi / DietPi camera stream
-      CAMERA_STREAM_URL: http://dietpi.local:8080/stream
-      CAMERA_FPS_URL: http://dietpi.local:8080/set_fps
-      #CAMERA_STREAM_URL: http://host.docker.internal:8080/stream
-      #CAMERA_FPS_URL: http://host.docker.internal:8080/set_fps
+      RASPBERRY_HOST: ${RASPBERRY_HOST:-dietpi.local}
+      RASPBERRY_ADDRESS: ${RASPBERRY_ADDRESS:-dietpi.local}
+      CAMERA_STREAM_URL: http://${RASPBERRY_ADDRESS:-dietpi.local}:8080/stream
+      CAMERA_FPS_URL: http://${RASPBERRY_ADDRESS:-dietpi.local}:8080/set_fps
       CONFIG_FILE: /app/Fluke177.json
       STREAM_JPEG_QUALITY: 40
     volumes:
@@ -34,8 +34,8 @@ services:
       context: ./client
       dockerfile: Dockerfile
       args:
-        VITE_STREAM_URL: http://dietpi.local:8080/stream
-        VITE_FRAME_URL: http://dietpi.local:8080/frame.jpg
+        VITE_STREAM_URL: http://${RASPBERRY_ADDRESS:-dietpi.local}:8080/stream
+        VITE_FRAME_URL: http://${RASPBERRY_ADDRESS:-dietpi.local}:8080/frame.jpg
     container_name: multimeter-frontend
     depends_on:
       backend:

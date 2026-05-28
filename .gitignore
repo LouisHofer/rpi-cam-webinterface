@@ -1,5 +1,4 @@
 # Private secrets
-token.txt
 push_git.bat
 CAM_setup.py
 
@@ -26,6 +25,7 @@ APP/frontend/dist/
 .env.local
 .env.*.local
 *.log
+APP/.run/
 calibration_config.json
 manual_config_entry.json
 

@@ -10,16 +10,34 @@ Run the entire app (backend + frontend) with a single Docker command!
 
 ## Quick Start
 
-### 1. Update Camera URL 
+### 1. Set Raspberry Host
 
-Edit `docker-compose.yml` and set your camera IP:
+`docker-compose.yml` uses `RASPBERRY_HOST`. By default this is `dietpi.local`:
 
 ```yaml
 services:
   backend:
     environment:
-      CAMERA_STREAM_URL: http://YOUR_PI_IP:8080/stream 
-      CAMERA_FPS_URL: http://YOUR_PI_IP:8080/set_fps
+      CAMERA_STREAM_URL: http://${RASPBERRY_HOST:-dietpi.local}:8080/stream
+      CAMERA_FPS_URL: http://${RASPBERRY_HOST:-dietpi.local}:8080/set_fps
+```
+
+If Docker can resolve `dietpi.local`, no change is needed. If it cannot, create `APP/.env` with the Raspberry IPv4 address.
+
+PowerShell from the project root:
+
+```powershell
+$ip = [System.Net.Dns]::GetHostAddresses("dietpi.local") |
+  Where-Object { $_.AddressFamily -eq "InterNetwork" } |
+  Select-Object -First 1 -ExpandProperty IPAddressToString
+
+"RASPBERRY_HOST=$ip" | Set-Content .\APP\.env
+```
+
+Manual `.env` example:
+
+```env
+RASPBERRY_HOST=192.168.20.85
 ```
 
 ### 2. Build & Run
@@ -90,11 +108,11 @@ docker-compose down -v
 ┌─────────────────────────────────────────┐
 │         Docker Network                  │
 │                                         │
-│  ┌──────────┐         ┌─────────────┐  │
-│  │ Frontend │         │  Backend    │  │
-│  │ (Nginx)  │◄───────►│  (Flask)    │  │
-│  │ :80      │         │  :5000      │  │
-│  └──────────┘         └─────────────┘  │
+│  ┌──────────┐         ┌─────────────┐   │
+│  │ Frontend │         │  Backend    │   │
+│  │ (Nginx)  │◄───────►│  (Flask)    │   │
+│  │ :80      │         │  :5000      │   │
+│  └──────────┘         └─────────────┘   │
 │                             │           │
 │                             │ Proxies to│
 │                             ▼           │
@@ -112,8 +130,9 @@ Set these in `docker-compose.yml` under `backend.environment`:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CAMERA_STREAM_URL` | `http://192.168.20.85:8080/stream` | MJPEG stream URL |
-| `CAMERA_FPS_URL` | `http://192.168.20.85:8080/set_fps` | FPS control endpoint |
+| `RASPBERRY_HOST` | `dietpi.local` | Raspberry hostname or resolved IPv4 address used by Compose |
+| `CAMERA_STREAM_URL` | `http://${RASPBERRY_HOST}:8080/stream` | MJPEG stream URL |
+| `CAMERA_FPS_URL` | `http://${RASPBERRY_HOST}:8080/set_fps` | FPS control endpoint |
 | `CONFIG_FILE` | `/app/calibration_config.json` | Config storage location |
 | `FLASK_HOST` | `0.0.0.0` | Flask bind address |
 | `FLASK_PORT` | `5000` | Flask port |
@@ -132,23 +151,15 @@ docker-compose down -v
 
 ## Troubleshooting
 
-### Port already in use
-```bash
-# Change ports in docker-compose.yml
-ports:
-  - "3001:80"   # Frontend (change left port)
-  - "5001:5000" # Backend (change left port)
-```
-
 ### Frontend shows "Cannot reach backend"
 - ✓ Ensure backend is healthy: `docker-compose logs backend`
 - ✓ Check network connectivity in compose logs
 - ✓ Verify backend URL in frontend (should be `http://localhost:5000` from browser)
 
 ### Backend can't reach camera
-- ✓ Check RPi IP is correct: `docker-compose exec backend curl http://192.168.20.85:8080/stream`
+- ✓ Check RPi host/IP is correct: `docker-compose exec backend python -c "import requests; print(requests.get('http://dietpi.local:8080/frame.jpg', timeout=3).status_code)"`
 - ✓ Verify RPi firewall isn't blocking (ping it first)
-- ✓ Update `CAMERA_STREAM_URL` in `docker-compose.yml`
+- ✓ If `dietpi.local` does not resolve inside Docker, set `RASPBERRY_HOST=<ip>` in `APP/.env`
 
 ### Rebuild takes too long
 ```bash
@@ -172,33 +183,6 @@ docker-compose exec frontend sh
 ```
 
 ---
-
-## Deployment on Raspberry Pi
-
-### Install Docker + Compose on RPi
-
-```bash
-curl -sSL https://get.docker.com | sh
-sudo usermod -aG docker $USER
-sudo apt-get install -y docker-compose-plugin
-```
-
-### Deploy
-```bash
-# Copy files to RPi
-scp -r Kamera/APP pi@192.168.20.85:/home/pi/
-
-# SSH to RPi
-ssh pi@192.168.20.85
-
-# Update compose with local RPi camera URL
-
-# Start
-cd ~/APP
-docker-compose up -d
-```
-
-Access web UI: `http://192.168.20.85:3000`
 
 ---
 
